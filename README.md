@@ -46,7 +46,7 @@ tests/smoke_test.py  Offline test (mocks the AI call)
 2. On [Render](https://render.com), click **New → Web Service** (or **New → Blueprint** to auto-read `render.yaml`).
 3. If setting up manually, use:
    - **Build Command:** `pip install -r requirements.txt`
-   - **Start Command:** `gunicorn app:app --workers 2 --threads 4 --timeout 180`
+   - **Start Command:** `gunicorn app:app --workers 1 --threads 8 --timeout 180 --max-requests 250 --max-requests-jitter 25`
    - **Health Check Path:** `/api/health`
 4. Add environment variable **`GEMINI_API_KEY`** in Render's **Environment** tab (plus optional `GEMINI_MODEL`, `GEMINI_TIMEOUT_SEC`, `GEMINI_THINKING_LEVEL`).
 5. Click **Deploy**.

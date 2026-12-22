@@ -179,8 +179,21 @@
     const timeoutId = setTimeout(() => { timedOut = true; activeController.abort("timeout"); }, CLIENT_TIMEOUT_MS);
 
     try {
-      const res = await fetch("/api/analyze", { method: "POST", body: fd, signal: activeController.signal });
-      const data = await res.json().catch(() => ({ error: "Unexpected server response." }));
+      const MAX_CLIENT_ATTEMPTS = 2;
+      let res = null;
+      let data = null;
+      for (let attempt = 1; attempt <= MAX_CLIENT_ATTEMPTS; attempt++) {
+        res = await fetch("/api/analyze", { method: "POST", body: fd, signal: activeController.signal });
+        data = await res.json().catch(() => null);
+        const transient = res.status === 502 || res.status === 503 || res.status === 504 || (res.status === 500 && !data);
+        if (transient && attempt < MAX_CLIENT_ATTEMPTS && !activeController.signal.aborted) {
+          loadingStep.textContent = "Server busy — retrying with backup model…";
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        break;
+      }
+      if (!data) data = { error: "Unexpected server response. Please tap Retry." };
       if (!res.ok || data.error) throw new Error(data.error || `Server error ${res.status}`);
       renderResults(data.result);
     } catch (err) {

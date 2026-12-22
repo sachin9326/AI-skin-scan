@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --workers 2 --threads 4 --timeout 180
+    startCommand: gunicorn app:app --workers 1 --threads 8 --timeout 180 --max-requests 250 --max-requests-jitter 25
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
@@ -12,8 +12,10 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.7-flash
+        value: gemini-3.5-flash-lite
       - key: GEMINI_TIMEOUT_SEC
-        value: "50"
+        value: "16"
+      - key: GEMINI_GLOBAL_DEADLINE_SEC
+        value: "48"
       - key: GEMINI_THINKING_LEVEL
         value: LOW

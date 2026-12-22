@@ -33,22 +33,31 @@ log = logging.getLogger("dermascan")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 if GEMINI_API_KEY == "paste-your-key-here":
     GEMINI_API_KEY = ""
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash").strip()
-# Tried in order if the configured model is unavailable, overloaded, or slow to answer.
-FALLBACK_MODELS = [
-    m for m in ["gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
-    if m != GEMINI_MODEL
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+# Ordered for high availability + fast response (no retired 2.5 or zero-quota omni models).
+DEFAULT_MODEL_CHAIN = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
 ]
+FALLBACK_MODELS = [m for m in DEFAULT_MODEL_CHAIN if m != GEMINI_MODEL]
+LITE_RESCUE_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 
 MAX_UPLOAD_MB = 10
-MAX_IMAGE_SIDE = 1536  # px - keeps detail but limits upload size/cost
+MAX_IMAGE_SIDE = 1024  # px - sharp for skin morphology, fast & low-RAM on cloud servers
 MAX_IMAGE_PIXELS = 40_000_000  # decompression-bomb guard
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "GIF", "MPO"}
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
-MODEL_TIMEOUT_SEC = max(10, min(120, int(os.getenv("GEMINI_TIMEOUT_SEC", "50"))))
+MODEL_TIMEOUT_SEC = max(10, min(60, int(os.getenv("GEMINI_TIMEOUT_SEC", "16"))))
+LITE_TIMEOUT_SEC = min(MODEL_TIMEOUT_SEC, 14)
+MAX_HEAVY_ATTEMPTS = 1  # Never let multiple hanging heavy models starve fast Lite backups
+GLOBAL_DEADLINE_SEC = max(25, min(90, int(os.getenv("GEMINI_GLOBAL_DEADLINE_SEC", "48"))))
 THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "LOW").strip().upper()
-COOLDOWN_SEC = 60
+COOLDOWN_STEPS_SEC = (120, 300, 600)  # exponential backoff per consecutive failure
 CACHE_TTL_SEC = 600
 CACHE_MAX_ITEMS = 24
 
@@ -59,6 +68,7 @@ _client = None
 _client_lock = threading.Lock()
 _cooldown_lock = threading.Lock()
 _model_cooldown: dict[str, float] = {}
+_model_fail_count: dict[str, int] = {}
 _cache_lock = threading.Lock()
 _result_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
 
@@ -88,14 +98,26 @@ def _ordered_models() -> list[str]:
     return ready + cooling
 
 
-def _mark_model_cooldown(model: str, seconds: int = COOLDOWN_SEC) -> None:
+def _mark_model_cooldown(model: str, seconds: int | None = None) -> int:
+    """Apply exponential cooldown so overloaded models are skipped quickly."""
     with _cooldown_lock:
+        fails = _model_fail_count.get(model, 0) + 1
+        _model_fail_count[model] = fails
+        if seconds is None:
+            idx = min(fails - 1, len(COOLDOWN_STEPS_SEC) - 1)
+            seconds = COOLDOWN_STEPS_SEC[idx]
         _model_cooldown[model] = time.monotonic() + seconds
+        return seconds
 
 
 def _clear_model_cooldown(model: str) -> None:
     with _cooldown_lock:
         _model_cooldown.pop(model, None)
+        _model_fail_count.pop(model, None)
+
+
+def _model_timeout_sec(model: str) -> int:
+    return LITE_TIMEOUT_SEC if "lite" in model else MODEL_TIMEOUT_SEC
 
 
 def _cache_key(image_bytes: bytes, prompt: str) -> str:
@@ -284,7 +306,7 @@ def prepare_image(raw: bytes) -> bytes:
                 raise ValueError("Image is too small. Please upload a clearer, closer photo.")
             img.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE), Image.LANCZOS)
             out = io.BytesIO()
-            img.save(out, format="JPEG", quality=92, optimize=True)  # EXIF/GPS dropped
+            img.save(out, format="JPEG", quality=88, optimize=True)  # EXIF/GPS dropped
             return out.getvalue()
     except Image.DecompressionBombError as exc:
         raise ValueError("Image resolution is too high. Please upload a smaller photo.") from exc
@@ -334,12 +356,15 @@ def build_user_prompt(form) -> str:
 
 
 FALLBACK_ERROR_KEYS = (
-    "404", "NOT_FOUND", "not found", "not supported", "deprecated",
+    "404", "NOT_FOUND", "not found", "not supported", "deprecated", "no longer available",
     "503", "UNAVAILABLE", "overloaded", "high demand",
     "504", "DEADLINE_EXCEEDED", "timed out", "timeout",
-    "500", "INTERNAL", "429", "RESOURCE_EXHAUSTED",
+    "500", "INTERNAL", "429", "RESOURCE_EXHAUSTED", "quota",
 )
-COOLDOWN_ERROR_KEYS = ("503", "UNAVAILABLE", "504", "DEADLINE_EXCEEDED", "429", "RESOURCE_EXHAUSTED", "overloaded")
+COOLDOWN_ERROR_KEYS = (
+    "503", "UNAVAILABLE", "504", "DEADLINE_EXCEEDED", "timed out", "timeout",
+    "429", "RESOURCE_EXHAUSTED", "overloaded", "high demand", "404", "NOT_FOUND", "no longer available",
+)
 
 
 def _build_thinking_config(types):
@@ -349,39 +374,81 @@ def _build_thinking_config(types):
     return None
 
 
-def call_gemini(image_bytes: bytes, prompt: str) -> tuple[SkinAssessment, str]:
-    from google.genai import types
+def _build_http_options(types, timeout_sec: int):
+    kwargs = {"timeout": max(5, int(timeout_sec)) * 1000}
+    if hasattr(types, "HttpRetryOptions"):
+        # Fail over immediately to the next model instead of hiding retries inside the SDK.
+        kwargs["retry_options"] = types.HttpRetryOptions(attempts=1)
+    return types.HttpOptions(**kwargs)
 
-    client = get_client()
-    thinking_cfg = _build_thinking_config(types)
+
+def _run_model(client, types, model: str, contents, timeout_sec: int, thinking_cfg) -> SkinAssessment:
     config_kwargs = dict(
         system_instruction=SYSTEM_INSTRUCTION,
         response_mime_type="application/json",
         response_schema=SkinAssessment,
         temperature=0.1,
-        http_options=types.HttpOptions(timeout=MODEL_TIMEOUT_SEC * 1000),
+        http_options=_build_http_options(types, timeout_sec),
     )
     if thinking_cfg is not None:
         config_kwargs["thinking_config"] = thinking_cfg
-    config = types.GenerateContentConfig(**config_kwargs)
+    resp = client.models.generate_content(
+        model=model,
+        contents=contents,
+        config=types.GenerateContentConfig(**config_kwargs),
+    )
+    if getattr(resp, "parsed", None) is not None:
+        parsed = resp.parsed
+        return parsed if isinstance(parsed, SkinAssessment) else SkinAssessment.model_validate(parsed)
+    return SkinAssessment.model_validate_json(resp.text)
 
+
+def _prioritized_candidates() -> list[str]:
+    """Always guarantee fast Lite models run immediately after at most one heavy model probe."""
+    ordered = _ordered_models()
+    lite = [m for m in ordered if "lite" in m]
+    heavy = [m for m in ordered if "lite" not in m]
+    # If the user explicitly configured a non-lite primary and it is ready, try it once first.
+    if "lite" not in GEMINI_MODEL and ordered and ordered[0] == GEMINI_MODEL:
+        return [GEMINI_MODEL, *lite, *[m for m in heavy if m != GEMINI_MODEL]]
+    return [*lite, *heavy]
+
+
+def call_gemini(image_bytes: bytes, prompt: str) -> tuple[SkinAssessment, str]:
+    from google.genai import types
+
+    client = get_client()
+    thinking_cfg = _build_thinking_config(types)
     contents = [
         types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
         prompt,
     ]
 
+    overall_start = time.monotonic()
+    deadline = overall_start + GLOBAL_DEADLINE_SEC
     last_error: Exception | None = None
-    for model in _ordered_models():
+    heavy_tried = 0
+
+    # Pass 1: prioritized list (Lite models guaranteed early; max 1 heavy model before Lite)
+    for model in _prioritized_candidates():
+        is_lite = "lite" in model
+        if not is_lite and heavy_tried >= MAX_HEAVY_ATTEMPTS:
+            continue
+        remaining = deadline - time.monotonic()
+        # Always reserve time for fast Lite rescue attempts if we haven't tried them yet.
+        if not is_lite and remaining < 22:
+            continue
+        if remaining < 4:
+            log.warning("Global deadline reached after %.2fs; stopping pass 1", time.monotonic() - overall_start)
+            break
+        if not is_lite:
+            heavy_tried += 1
+        per_timeout = int(min(_model_timeout_sec(model), remaining))
         started = time.monotonic()
         try:
-            log.info("Analysing with model %s (timeout=%ss, thinking=%s)", model, MODEL_TIMEOUT_SEC, THINKING_LEVEL)
-            resp = client.models.generate_content(model=model, contents=contents, config=config)
+            log.info("Analysing with model %s (timeout=%ss, thinking=%s)", model, per_timeout, THINKING_LEVEL)
+            result = _run_model(client, types, model, contents, per_timeout, thinking_cfg)
             elapsed = time.monotonic() - started
-            if getattr(resp, "parsed", None) is not None:
-                parsed = resp.parsed
-                result = parsed if isinstance(parsed, SkinAssessment) else SkinAssessment.model_validate(parsed)
-            else:
-                result = SkinAssessment.model_validate_json(resp.text)
             _clear_model_cooldown(model)
             log.info("Model %s succeeded in %.2fs (status=%s, has_clear_lesion=%s)",
                      model, elapsed, result.skin_status, result.has_clear_lesion)
@@ -392,27 +459,60 @@ def call_gemini(image_bytes: bytes, prompt: str) -> tuple[SkinAssessment, str]:
         except Exception as exc:  # noqa: BLE001 - surface API errors nicely
             last_error = exc
             msg = str(exc)
-            log.warning("Model %s failed in %.2fs: %s", model, time.monotonic() - started, msg)
             if any(k in msg for k in COOLDOWN_ERROR_KEYS):
-                _mark_model_cooldown(model)
+                cd = _mark_model_cooldown(model)
+                log.warning("Model %s failed in %.2fs (cooldown=%ss): %s", model, time.monotonic() - started, cd, msg)
+            else:
+                log.warning("Model %s failed in %.2fs: %s", model, time.monotonic() - started, msg)
             if not any(k in msg for k in FALLBACK_ERROR_KEYS):
+                raise RuntimeError(friendly_api_error(last_error)) from exc
+
+    # Pass 2: fast rescue on Lite models without thinking overhead (catches brief 503 blips)
+    if (deadline - time.monotonic()) >= 4:
+        time.sleep(0.8)
+        for model in LITE_RESCUE_MODELS:
+            remaining = deadline - time.monotonic()
+            if remaining < 4:
                 break
+            per_timeout = int(min(12, remaining))
+            started = time.monotonic()
+            try:
+                log.info("Rescue attempt with model %s (timeout=%ss, thinking=OFF)", model, per_timeout)
+                result = _run_model(client, types, model, contents, per_timeout, None)
+                _clear_model_cooldown(model)
+                log.info("Rescue model %s succeeded in %.2fs", model, time.monotonic() - started)
+                return result, model
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                log.warning("Rescue model %s failed in %.2fs: %s", model, time.monotonic() - started, exc)
+
     raise RuntimeError(friendly_api_error(last_error))
 
 
 def normalize_assessment(data: dict) -> dict:
     """Keep statuses, confidences, and healthy-skin fields internally consistent."""
-    for c in [data["primary_condition"], *data["differential"]]:
-        c["confidence"] = max(0, min(100, int(c["confidence"])))
+    for list_key in ("differential", "healthy_skin_indicators", "visual_findings", "red_flags", "care_tips"):
+        if not isinstance(data.get(list_key), list):
+            data[list_key] = []
 
-    primary_name = data["primary_condition"]["name"].strip().lower()
+    def _clamp_conf(val) -> int:
+        try:
+            return max(0, min(100, int(round(float(val)))))
+        except (TypeError, ValueError):
+            return 0
+
+    data["primary_condition"]["confidence"] = _clamp_conf(data["primary_condition"].get("confidence", 0))
+    for c in data["differential"]:
+        c["confidence"] = _clamp_conf(c.get("confidence", 0))
+
+    primary_name = str(data["primary_condition"].get("name") or "").strip().lower()
     looks_healthy_name = any(w in primary_name for w in ("normal", "healthy"))
 
     # Deduplicate differential entries that repeat the primary condition name.
     seen = {primary_name}
     deduped = []
     for d in data["differential"]:
-        dn = d["name"].strip().lower()
+        dn = str(d.get("name") or "").strip().lower()
         if dn and dn not in seen:
             seen.add(dn)
             deduped.append(d)
@@ -492,6 +592,7 @@ def health():
         "cooling_down": cooling,
         "thinking_level": THINKING_LEVEL,
         "timeout_sec": MODEL_TIMEOUT_SEC,
+        "global_deadline_sec": GLOBAL_DEADLINE_SEC,
     })
 
 
@@ -521,10 +622,13 @@ def analyze():
     started = time.monotonic()
     try:
         result, model_used = call_gemini(image_bytes, prompt)
+        data = normalize_assessment(result.model_dump())
     except RuntimeError as exc:
         return jsonify({"error": str(exc)}), 502
+    except Exception as exc:  # noqa: BLE001 - always return JSON, never HTML 500
+        log.exception("Unexpected analyze error: %s", exc)
+        return jsonify({"error": "Unexpected error while analyzing the photo. Please tap Retry."}), 500
 
-    data = normalize_assessment(result.model_dump())
     data["model_used"] = model_used
     data["cached"] = False
     data["elapsed_sec"] = round(time.monotonic() - started, 1)

@@ -2,3 +2,9 @@
 __pycache__/
 .env
 *.pyc
+*.apk
+*.apk.idsig
+*.jks
+*.keystore
+android-app/build/
+

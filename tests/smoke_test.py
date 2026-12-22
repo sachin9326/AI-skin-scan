@@ -55,7 +55,7 @@ assert res["primary_condition"]["confidence"] == 100
 assert res["model_used"] == "gemini-3.7-flash" and res["cached"] is False
 assert [d["name"] for d in res["differential"]] == ["Ringworm", "Eczema"]
 out = Image.open(io.BytesIO(captured["img"]))
-assert out.format == "JPEG" and max(out.size) == 1536, out.size
+assert out.format == "JPEG" and max(out.size) == 1024, out.size
 assert "Itch level (0-10): 10" in captured["prompt"] and "Age: 120" in captured["prompt"]
 assert "NO active symptoms" not in captured["prompt"]
 
@@ -119,24 +119,41 @@ poor = appmod.normalize_assessment({
 })
 assert poor["primary_condition"]["confidence"] == 75
 
-# 5. Model cooldown ordering
-appmod._mark_model_cooldown(appmod.GEMINI_MODEL, seconds=60)
+# 5. Model cooldown ordering & exponential backoff
+assert "gemini-3.1-flash-lite" in appmod.FALLBACK_MODELS
+assert appmod.GEMINI_MODEL == "gemini-3.5-flash-lite" or "gemini-3.5-flash-lite" in appmod.FALLBACK_MODELS
+cd1 = appmod._mark_model_cooldown(appmod.GEMINI_MODEL)
+cd2 = appmod._mark_model_cooldown(appmod.GEMINI_MODEL)
+assert cd1 == 120 and cd2 == 300, (cd1, cd2)
 ordered = appmod._ordered_models()
 assert ordered[-1] == appmod.GEMINI_MODEL
 appmod._clear_model_cooldown(appmod.GEMINI_MODEL)
 assert appmod._ordered_models()[0] == appmod.GEMINI_MODEL
+
+# 5b. Defensive normalization for None lists & string confidence
+defensive = appmod.normalize_assessment({
+    "is_skin_image": True, "has_clear_lesion": False, "skin_status": "healthy",
+    "image_quality": "good",
+    "primary_condition": {"name": "Normal / Healthy Skin", "confidence": "86.4", "reasoning": "ok"},
+    "differential": None, "healthy_skin_indicators": None, "visual_findings": None,
+    "red_flags": None, "care_tips": None, "severity": "mild", "urgency": "see_doctor",
+})
+assert defensive["primary_condition"]["confidence"] == 86 and defensive["differential"] == []
 
 # 6. Invalid / missing / empty uploads
 assert c.post("/api/analyze", data={"image": (io.BytesIO(b"not an image"), "x.jpg")}, content_type="multipart/form-data").status_code == 400
 assert c.post("/api/analyze", data={"image": (io.BytesIO(b""), "empty.jpg")}, content_type="multipart/form-data").status_code == 400
 assert c.post("/api/analyze", data={}, content_type="multipart/form-data").status_code == 400
 
-# 7. Schema & config accepted by Gemini SDK
+# 7. Schema & config accepted by Gemini SDK (including retry_options attempts=1)
 from google.genai import types
+http_opts = appmod._build_http_options(types, appmod.MODEL_TIMEOUT_SEC)
+if hasattr(types, "HttpRetryOptions"):
+    assert http_opts.retry_options.attempts == 1
 types.GenerateContentConfig(
     response_mime_type="application/json",
     response_schema=appmod.SkinAssessment,
     thinking_config=appmod._build_thinking_config(types),
-    http_options=types.HttpOptions(timeout=appmod.MODEL_TIMEOUT_SEC * 1000),
+    http_options=http_opts,
 )
 print("ALL SMOKE TESTS PASSED")
