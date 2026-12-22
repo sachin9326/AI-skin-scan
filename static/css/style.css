@@ -63,8 +63,8 @@ code {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--navy);
-  border-bottom: 1px solid rgba(235, 246, 250, 0.12);
+  background: #121212;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
 }
 .nav-inner {
   display: flex;
@@ -81,7 +81,7 @@ code {
   letter-spacing: -0.02em;
   color: #ffffff;
 }
-.brand-mark { flex-shrink: 0; border-radius: 6px; display: block; border: 1px solid rgba(86, 194, 220, 0.25); }
+.brand-mark { flex-shrink: 0; border-radius: 6px; display: block; border: 1px solid rgba(255, 255, 255, 0.16); }
 .brand-accent { color: #56c2dc; }
 .nav nav { display: flex; align-items: center; gap: 24px; }
 .nav nav a {
@@ -803,7 +803,7 @@ textarea { resize: vertical; }
 
 /* ---------------- Footer ---------------- */
 .footer {
-  background: var(--navy);
+  background: #121212;
   color: var(--ice);
   padding: 32px 0;
   font-size: 0.88rem;
