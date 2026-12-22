@@ -4,24 +4,21 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Skin scan — Skin Condition Checker</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}?v=4" />
-  <link rel="icon" type="image/png" sizes="64x64" href="{{ url_for('static', filename='favicon.png') }}?v=4" />
-  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}?v=4" />
+  <link rel="icon" type="image/png" sizes="64x64" href="{{ url_for('static', filename='favicon.png') }}?v=5" />
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}?v=5" />
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}?v=5" />
   <meta name="theme-color" content="#021231" />
   <meta name="description" content="Upload a skin photo and your symptoms to screen for eczema, acne, psoriasis, shingles and more." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=7" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=8" />
 </head>
 <body>
   <header class="nav">
     <div class="container nav-inner">
       <a href="#" class="brand">
-        <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="2" y="2" width="20" height="20" rx="5" stroke="#0E7490" stroke-width="2" />
-          <path d="M12 7v10M7 12h10" stroke="#EBF6FA" stroke-width="2" stroke-linecap="round" />
-        </svg>
+        <img class="brand-mark" src="{{ url_for('static', filename='logo.png') }}?v=1" width="32" height="32" alt="AI Skin scan logo" />
         <span><span class="brand-accent">AI</span> Skin scan</span>
       </a>
       <nav aria-label="Primary">

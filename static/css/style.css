@@ -81,7 +81,7 @@ code {
   letter-spacing: -0.02em;
   color: #ffffff;
 }
-.brand-mark { flex-shrink: 0; }
+.brand-mark { flex-shrink: 0; border-radius: 6px; display: block; border: 1px solid rgba(86, 194, 220, 0.25); }
 .brand-accent { color: #56c2dc; }
 .nav nav { display: flex; align-items: center; gap: 24px; }
 .nav nav a {
