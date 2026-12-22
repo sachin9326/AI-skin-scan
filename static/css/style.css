@@ -63,8 +63,8 @@ code {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: #121212;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  background: var(--navy);
+  border-bottom: 1px solid rgba(235, 246, 250, 0.12);
 }
 .nav-inner {
   display: flex;
@@ -803,7 +803,7 @@ textarea { resize: vertical; }
 
 /* ---------------- Footer ---------------- */
 .footer {
-  background: #121212;
+  background: var(--navy);
   color: var(--ice);
   padding: 32px 0;
   font-size: 0.88rem;
