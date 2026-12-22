@@ -65,7 +65,15 @@ code {
   z-index: 20;
   background: var(--navy);
   border-bottom: 1px solid rgba(235, 246, 250, 0.12);
+  transform: translateY(0);
+  transition: transform 0.25s ease;
+  will-change: transform;
 }
+.nav.nav-hidden {
+  transform: translateY(-100%);
+  pointer-events: none;
+}
+#scan, #conditions { scroll-margin-top: 72px; }
 .nav-inner {
   display: flex;
   align-items: center;

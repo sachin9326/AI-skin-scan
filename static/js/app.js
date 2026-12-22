@@ -418,4 +418,37 @@
     const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
     window.open(url, "_blank", "noopener,noreferrer");
   });
+
+  // ---------- Auto-hide header on scroll down, show on scroll up ----------
+  const siteHeader = document.querySelector(".nav");
+  if (siteHeader) {
+    let lastScrollY = Math.max(0, window.scrollY || 0);
+    let ticking = false;
+    const DELTA = 6;
+    const SHOW_AT_TOP = 60;
+
+    function updateHeader() {
+      const y = Math.max(0, window.scrollY || 0);
+      const modalOpen = doctorModal && !doctorModal.classList.contains("hidden");
+      if (y <= SHOW_AT_TOP || modalOpen || siteHeader.matches(":focus-within")) {
+        siteHeader.classList.remove("nav-hidden");
+        lastScrollY = y;
+      } else if (Math.abs(y - lastScrollY) >= DELTA) {
+        if (y > lastScrollY) {
+          siteHeader.classList.add("nav-hidden");
+        } else {
+          siteHeader.classList.remove("nav-hidden");
+        }
+        lastScrollY = y;
+      }
+      ticking = false;
+    }
+
+    window.addEventListener("scroll", () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(updateHeader);
+      }
+    }, { passive: true });
+  }
 })();
