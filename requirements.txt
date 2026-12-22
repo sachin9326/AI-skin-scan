@@ -3,3 +3,4 @@ google-genai>=1.0
 python-dotenv>=1.0
 pillow>=11.0
 pydantic>=2.7
+gunicorn>=22.0; sys_platform != "win32"

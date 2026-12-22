@@ -40,6 +40,17 @@ tests/smoke_test.py  Offline test (mocks the AI call)
 - Fill in symptoms, duration and body location. They help separate look-alikes (e.g. eczema vs psoriasis, shingles vs contact dermatitis).
 - For the best speed/accuracy balance, the default is `gemini-3.7-flash` (with automatic fallback to `gemini-3.6-flash`, `gemini-3.5-flash-lite`, and `gemini-3.8-flash` on errors or high demand). You can override `GEMINI_MODEL` in `.env`.
 
+## Deploy on Render
+
+1. Push this project to a GitHub repo (`.env` is already ignored by `.gitignore`).
+2. On [Render](https://render.com), click **New → Web Service** (or **New → Blueprint** to auto-read `render.yaml`).
+3. If setting up manually, use:
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `gunicorn app:app --workers 2 --threads 4 --timeout 180`
+   - **Health Check Path:** `/api/health`
+4. Add environment variable **`GEMINI_API_KEY`** in Render's **Environment** tab (plus optional `GEMINI_MODEL`, `GEMINI_TIMEOUT_SEC`, `GEMINI_THINKING_LEVEL`).
+5. Click **Deploy**.
+
 ## Disclaimer
 
 This is a screening and educational tool, **not a medical diagnosis**. Always consult a dermatologist.

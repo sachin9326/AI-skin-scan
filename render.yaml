@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: ai-skin-scan
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 2 --threads 4 --timeout 180
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.7-flash
+      - key: GEMINI_TIMEOUT_SEC
+        value: "50"
+      - key: GEMINI_THINKING_LEVEL
+        value: LOW
